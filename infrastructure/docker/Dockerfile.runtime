@@ -1,0 +1,34 @@
+FROM node:24-alpine
+
+WORKDIR /app
+
+# Copy shared contracts, services, simulators, and workers
+COPY packages/shared ./packages/shared
+COPY services/application-service ./services/application-service
+COPY services/examination-service ./services/examination-service
+COPY services/evaluation-service ./services/evaluation-service
+COPY simulators/payment-gateway ./simulators/payment-gateway
+COPY simulators/scanning-hub ./simulators/scanning-hub
+COPY workers/payment-worker ./workers/payment-worker
+COPY workers/allocation-worker ./workers/allocation-worker
+COPY workers/admit-card-worker ./workers/admit-card-worker
+COPY workers/scoring-worker ./workers/scoring-worker
+COPY infrastructure/docker/db-init.mjs ./infrastructure/docker/db-init.mjs
+
+# Build shared package first so local file:../../packages/shared links resolve to compiled dist/
+RUN cd /app/packages/shared && npm ci && npm run build
+
+# Generate Prisma clients and compile services (dummy DATABASE_URL only for offline client generation)
+RUN cd /app/services/application-service && npm ci && DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=public" npm run prisma:generate && npm run build \
+ && cd /app/services/examination-service && npm ci && DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=examination" npm run prisma:generate && npm run build \
+ && cd /app/services/evaluation-service && npm ci && DATABASE_URL="postgresql://build:build@localhost:5432/build?schema=evaluation" npm run prisma:generate && npm run build
+
+# Install and compile simulators and workers
+RUN cd /app/simulators/payment-gateway && npm ci && npm run build \
+ && cd /app/simulators/scanning-hub && npm ci && npm run build \
+ && cd /app/workers/payment-worker && npm ci && npm run build \
+ && cd /app/workers/allocation-worker && npm ci && npm run build \
+ && cd /app/workers/admit-card-worker && npm ci && npm run build \
+ && cd /app/workers/scoring-worker && npm ci && npm run build
+
+ENV NODE_ENV=production

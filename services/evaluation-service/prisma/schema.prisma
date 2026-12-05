@@ -1,0 +1,144 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AnswerKeyStatus {
+  DRAFT
+  PUBLISHED
+  SUPERSEDED
+}
+
+enum ResultBatchStatus {
+  PUBLISHED
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+model AnswerKeyVersion {
+  id                   String              @id @default(uuid()) @db.Uuid
+  examId               String              @db.Uuid
+  version              Int
+  normalizationVersion String              @default("v1")
+  normalizationRules   Json
+  status               AnswerKeyStatus     @default(PUBLISHED)
+  isFinal              Boolean             @default(false)
+  publishedAt          DateTime?
+  createdAt            DateTime            @default(now())
+  questions            AnswerKeyQuestion[]
+  scores               AnswerSheetScore[]
+  resultBatches        ResultBatch[]
+
+  @@unique([examId, version])
+  @@index([examId, status, isFinal])
+}
+
+model AnswerKeyQuestion {
+  id                 String           @id @default(uuid()) @db.Uuid
+  answerKeyVersionId String           @db.Uuid
+  shiftNumber        Int              @default(1)
+  questionNumber     Int
+  questionCode       String
+  correctAnswer      String
+  acceptedAnswers    Json?
+  isDropped          Boolean          @default(false)
+  marksCorrect       Float            @default(1)
+  marksIncorrect     Float            @default(0)
+  marksUnattempted   Float            @default(0)
+  answerKeyVersion   AnswerKeyVersion @relation(fields: [answerKeyVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([answerKeyVersionId, shiftNumber, questionNumber])
+  @@unique([answerKeyVersionId, shiftNumber, questionCode])
+}
+
+model AnswerSheetScore {
+  id                     String           @id @default(uuid()) @db.Uuid
+  evaluationJobId        String           @unique @db.Uuid
+  answerSheetId          String           @db.Uuid
+  examId                 String           @db.Uuid
+  candidateId            String           @db.Uuid
+  shiftNumber            Int              @default(1)
+  rollNumber             String
+  storageKey             String
+  answerKeyVersionId     String           @db.Uuid
+  answerKeyVersionNumber Int
+  normalizationVersion   String
+  rawScore               Float
+  netScore               Float
+  normalisedScore        Float?
+  maxScore               Float
+  correctCount           Int
+  incorrectCount         Int
+  unattemptedCount       Int
+  questionBreakdown      Json
+  traceId                String
+  scoredAt               DateTime         @default(now())
+  createdAt              DateTime         @default(now())
+  answerKeyVersion       AnswerKeyVersion @relation(fields: [answerKeyVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([answerSheetId, answerKeyVersionId])
+  @@unique([examId, candidateId, answerKeyVersionId])
+  @@index([examId, answerKeyVersionId])
+  @@index([candidateId])
+  @@index([traceId])
+}
+
+model ExamEvaluationConfig {
+  id                       String    @id @default(uuid()) @db.Uuid
+  examId                   String    @unique @db.Uuid
+  expectedAnswerSheetCount Int
+  publishAt                DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+}
+
+model ResultBatch {
+  id                     String            @id @default(uuid()) @db.Uuid
+  examId                 String            @db.Uuid
+  answerKeyVersionId     String            @db.Uuid
+  answerKeyVersionNumber Int
+  totalCandidates        Int
+  status                 ResultBatchStatus @default(PUBLISHED)
+  traceId                String
+  publishedAt            DateTime          @default(now())
+  answerKeyVersion       AnswerKeyVersion  @relation(fields: [answerKeyVersionId], references: [id], onDelete: Restrict)
+
+  @@unique([examId, answerKeyVersionId])
+  @@index([examId])
+}
+
+model ProcessedEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  eventId       String   @unique @db.Uuid
+  consumerGroup String
+  answerSheetId String   @db.Uuid
+  processedAt   DateTime @default(now())
+
+  @@index([answerSheetId])
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid()) @db.Uuid
+  eventId       String       @unique @db.Uuid
+  eventType     String
+  schemaVersion Int
+  traceId       String
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  lastError     String?
+  nextAttemptAt DateTime     @default(now())
+  createdAt     DateTime     @default(now())
+  publishedAt   DateTime?
+
+  @@index([status, nextAttemptAt, createdAt])
+  @@index([traceId])
+}

@@ -1,0 +1,400 @@
+x-runtime-build: &runtime-build
+  context: .
+  dockerfile: infrastructure/docker/Dockerfile.runtime
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: parikshahub_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-parikshahub}
+      POSTGRES_USER: ${POSTGRES_USER:-pariksha_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    ports:
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - parikshahub_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER:-pariksha_user}", "-d", "${POSTGRES_DB:-parikshahub}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: parikshahub_redis
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
+    volumes:
+      - parikshahub_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: pgsty/minio:latest
+    container_name: parikshahub_minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - parikshahub_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  db-init:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_db_init
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=public"
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      S3_BUCKET: ${S3_BUCKET:-parikshahub-admit-cards}
+      S3_SCAN_BUCKET: ${S3_SCAN_BUCKET:-parikshahub-answer-sheets}
+    command: ["node", "infrastructure/docker/db-init.mjs"]
+
+  payment-gateway:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_payment_gateway
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      PORT: 4101
+      SIMULATOR_DEFAULT_OUTCOME: ${SIMULATOR_DEFAULT_OUTCOME:-SUCCESS}
+      SIMULATOR_FAILURE_RATE: ${SIMULATOR_FAILURE_RATE:-0}
+      SIMULATOR_DELAY_MS: ${SIMULATOR_DELAY_MS:-50}
+    ports:
+      - "${PAYMENT_GATEWAY_PORT:-4101}:4101"
+    command: ["node", "simulators/payment-gateway/dist/index.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4101/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  scanning-hub:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_scanning_hub
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      minio:
+        condition: service_healthy
+    environment:
+      PORT: 4102
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=scanning"
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      S3_SCAN_BUCKET: ${S3_SCAN_BUCKET:-parikshahub-answer-sheets}
+      S3_FORCE_PATH_STYLE: "true"
+      SIMULATOR_DEFAULT_OUTCOME: ${SIMULATOR_DEFAULT_OUTCOME:-SUCCESS}
+      SIMULATOR_DELAY_MS: ${SIMULATOR_DELAY_MS:-50}
+    ports:
+      - "${SCANNING_HUB_PORT:-4102}:4102"
+    command: ["node", "simulators/scanning-hub/dist/index.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4102/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  scanning-outbox:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_scanning_outbox
+    restart: unless-stopped
+    depends_on:
+      scanning-hub:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=scanning"
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      S3_SCAN_BUCKET: ${S3_SCAN_BUCKET:-parikshahub-answer-sheets}
+      S3_FORCE_PATH_STYLE: "true"
+    command: ["node", "simulators/scanning-hub/dist/outboxWorker.js"]
+
+  application-service:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_application_service
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=public"
+      REDIS_URL: redis://redis:6379
+      PAYMENT_GATEWAY_URL: http://payment-gateway:4101
+      DEFAULT_APPLICATION_FEE_PAISE: ${DEFAULT_APPLICATION_FEE_PAISE:-50000}
+    ports:
+      - "${APPLICATION_SERVICE_PORT:-4000}:4000"
+    command: ["node", "services/application-service/dist/index.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health/db').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  application-outbox:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_application_outbox
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=public"
+      REDIS_URL: redis://redis:6379
+    command: ["node", "services/application-service/dist/outbox/worker.js"]
+
+  examination-service:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_examination_service
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: 4002
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=examination"
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "${EXAMINATION_SERVICE_PORT:-4002}:4002"
+    command: ["node", "services/examination-service/dist/index.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4002/health/db').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  examination-outbox:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_examination_outbox
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=examination"
+      REDIS_URL: redis://redis:6379
+    command: ["node", "services/examination-service/dist/outbox/worker.js"]
+
+  evaluation-service:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_evaluation_service
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: 4003
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=evaluation"
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "${EVALUATION_SERVICE_PORT:-4003}:4003"
+    command: ["node", "services/evaluation-service/dist/index.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4003/health/db').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  evaluation-outbox:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_evaluation_outbox
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=evaluation"
+      REDIS_URL: redis://redis:6379
+    command: ["node", "services/evaluation-service/dist/outbox/worker.js"]
+
+  evaluation-results:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_evaluation_results
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=evaluation"
+      REDIS_URL: redis://redis:6379
+    command: ["node", "services/evaluation-service/dist/results/worker.js"]
+
+  payment-worker:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_payment_worker
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      payment-gateway:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=public"
+      REDIS_URL: redis://redis:6379
+      PAYMENT_GATEWAY_URL: http://payment-gateway:4101
+      PAYMENT_GATEWAY_TIMEOUT_MS: ${PAYMENT_GATEWAY_TIMEOUT_MS:-10000}
+      PAYMENT_CONSUMER_GROUP: payment-worker-group
+      PAYMENT_CONSUMER_NAME: payment-worker-1
+    command: ["node", "workers/payment-worker/dist/index.js"]
+
+  allocation-worker:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_allocation_worker
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=examination"
+      REDIS_URL: redis://redis:6379
+      ALLOCATION_CONSUMER_GROUP: allocation-worker-group
+      ALLOCATION_CONSUMER_NAME: allocation-worker-1
+    command: ["node", "workers/allocation-worker/dist/index.js"]
+
+  admit-card-worker:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_admit_card_worker
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=examination"
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      S3_BUCKET: ${S3_BUCKET:-parikshahub-admit-cards}
+      S3_FORCE_PATH_STYLE: "true"
+      APPLICATION_SERVICE_URL: http://application-service:4000
+      ADMIT_CARD_CONSUMER_GROUP: admit-card-worker-group
+      ADMIT_CARD_CONSUMER_NAME: admit-card-worker-1
+    command: ["node", "workers/admit-card-worker/dist/index.js"]
+
+  scoring-worker:
+    build: *runtime-build
+    image: parikshahub-runtime:latest
+    container_name: parikshahub_scoring_worker
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=evaluation"
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      S3_SCAN_BUCKET: ${S3_SCAN_BUCKET:-parikshahub-answer-sheets}
+      S3_FORCE_PATH_STYLE: "true"
+      SCORING_CONSUMER_GROUP: scoring-worker-group
+      SCORING_CONSUMER_NAME: scoring-worker-1
+    command: ["node", "workers/scoring-worker/dist/index.js"]
+
+  web:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/Dockerfile.web
+      args:
+        VITE_APPLICATION_SERVICE_URL: ${VITE_APPLICATION_SERVICE_URL:-http://localhost:4000}
+        VITE_EXAMINATION_SERVICE_URL: ${VITE_EXAMINATION_SERVICE_URL:-http://localhost:4002}
+        VITE_EVALUATION_SERVICE_URL: ${VITE_EVALUATION_SERVICE_URL:-http://localhost:4003}
+        VITE_PAYMENT_GATEWAY_URL: ${VITE_PAYMENT_GATEWAY_URL:-http://localhost:4101}
+        VITE_SCANNING_HUB_URL: ${VITE_SCANNING_HUB_URL:-http://localhost:4102}
+    image: parikshahub-web:latest
+    container_name: parikshahub_web
+    restart: unless-stopped
+    depends_on:
+      application-service:
+        condition: service_healthy
+      examination-service:
+        condition: service_healthy
+      evaluation-service:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-5173}:80"
+
+volumes:
+  parikshahub_postgres_data:
+    name: parikshahub_postgres_data
+  parikshahub_redis_data:
+    name: parikshahub_redis_data
+  parikshahub_minio_data:
+    name: parikshahub_minio_data

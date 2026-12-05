@@ -1,0 +1,12 @@
+.git
+**/node_modules
+**/dist
+**/dist-ssr
+**/build
+**/src/generated
+.env
+**/.env
+*.log
+*.dump
+tests
+docs
