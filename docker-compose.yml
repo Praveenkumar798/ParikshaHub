@@ -84,6 +84,7 @@ services:
         condition: service_completed_successfully
     environment:
       PORT: 4101
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       SIMULATOR_DEFAULT_OUTCOME: ${SIMULATOR_DEFAULT_OUTCOME:-SUCCESS}
       SIMULATOR_FAILURE_RATE: ${SIMULATOR_FAILURE_RATE:-0}
       SIMULATOR_DELAY_MS: ${SIMULATOR_DELAY_MS:-50}
@@ -108,6 +109,7 @@ services:
         condition: service_healthy
     environment:
       PORT: 4102
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=scanning"
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
@@ -160,6 +162,7 @@ services:
         condition: service_healthy
     environment:
       PORT: 4000
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=public"
       REDIS_URL: redis://redis:6379
       PAYMENT_GATEWAY_URL: http://payment-gateway:4101
@@ -200,6 +203,7 @@ services:
         condition: service_healthy
     environment:
       PORT: 4002
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=examination"
       REDIS_URL: redis://redis:6379
     ports:
@@ -238,6 +242,7 @@ services:
         condition: service_healthy
     environment:
       PORT: 4003
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       DATABASE_URL: "postgresql://${POSTGRES_USER:-pariksha_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-parikshahub}?schema=evaluation"
       REDIS_URL: redis://redis:6379
     ports:

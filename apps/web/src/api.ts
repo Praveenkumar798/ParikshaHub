@@ -1,3 +1,8 @@
+export type AppMode = 'live' | 'demo'
+
+export const CONFIGURED_APP_MODE: AppMode =
+  import.meta.env.VITE_APP_MODE?.trim().toLowerCase() === 'demo' ? 'demo' : 'live'
+
 export const API_URLS = {
   application: import.meta.env.VITE_APPLICATION_SERVICE_URL ?? 'http://localhost:4000',
   examination: import.meta.env.VITE_EXAMINATION_SERVICE_URL ?? 'http://localhost:4002',

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createEvent } from "@parikshahub/shared";
+import { createCorsOriginValidator, createEvent } from "@parikshahub/shared";
 import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import type { Pool } from "pg";
@@ -87,7 +87,7 @@ export function createScanningHubApp(options: CreateScanningHubAppOptions): {
     const s = quoteIdent(config.schemaName);
     const app = express();
 
-    app.use(cors());
+    app.use(cors({ origin: createCorsOriginValidator() }));
     app.use(express.json({ limit: "10mb" }));
 
     app.get("/health", (_req, res) => {

@@ -1,3 +1,4 @@
+import { createCorsOriginValidator } from "@parikshahub/shared";
 import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
@@ -37,7 +38,7 @@ export function createSimulatorApp(options: CreateSimulatorAppOptions = {}): {
     const service = options.service ?? new PaymentGatewayService(config);
     const app = express();
 
-    app.use(cors());
+    app.use(cors({ origin: createCorsOriginValidator() }));
     app.use(express.json());
 
     app.get("/health", (_req, res) => {

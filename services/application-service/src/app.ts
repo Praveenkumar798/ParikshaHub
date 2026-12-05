@@ -1,3 +1,4 @@
+import { createCorsOriginValidator } from "@parikshahub/shared";
 import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import type { PrismaClient } from "./generated/prisma/client.js";
@@ -14,7 +15,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
     const prismaClient = options.prisma ?? defaultPrisma;
     const app = express();
 
-    app.use(cors());
+    app.use(cors({ origin: createCorsOriginValidator() }));
     app.use(express.json());
 
     app.get("/health", (_req, res) => {
