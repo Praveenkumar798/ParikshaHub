@@ -1,10 +1,174 @@
 import type {
   QuestionScoreBreakdown,
   SyntheticAnswerKeyQuestion,
+  SyntheticCandidate,
   SyntheticDemoState,
+  SyntheticExamCentre,
+  SyntheticExamCentreShift,
 } from './types'
 
-export const DEMO_STORAGE_KEY = 'parikshahub_synthetic_demo_v2'
+export const DEMO_STORAGE_KEY = 'parikshahub_synthetic_demo_v3'
+
+const SHA256_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]
+
+export function sha256Hex(content: string): string {
+  const bytes = Array.from(new TextEncoder().encode(content))
+  const bitLen = bytes.length * 8
+  bytes.push(0x80)
+  while ((bytes.length % 64) !== 56) {
+    bytes.push(0)
+  }
+  const highBits = Math.floor(bitLen / 0x100000000)
+  const lowBits = bitLen >>> 0
+  for (let i = 3; i >= 0; i -= 1) bytes.push((highBits >>> (i * 8)) & 0xff)
+  for (let i = 3; i >= 0; i -= 1) bytes.push((lowBits >>> (i * 8)) & 0xff)
+
+  const h = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ]
+  const w = new Array<number>(64).fill(0)
+
+  for (let offset = 0; offset < bytes.length; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] =
+        (bytes[offset + i * 4] << 24) |
+        (bytes[offset + i * 4 + 1] << 16) |
+        (bytes[offset + i * 4 + 2] << 8) |
+        bytes[offset + i * 4 + 3]
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 =
+        ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^
+        ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^
+        (w[i - 15] >>> 3)
+      const s1 =
+        ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^
+        ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^
+        (w[i - 2] >>> 10)
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0
+    }
+
+    let [a, b, c, d, e, f, g, hh] = h
+    for (let i = 0; i < 64; i += 1) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))
+      const ch = (e & f) ^ (~e & g)
+      const temp1 = (hh + S1 + ch + SHA256_K[i] + w[i]) | 0
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))
+      const maj = (a & b) ^ (a & c) ^ (b & c)
+      const temp2 = (S0 + maj) | 0
+      hh = g
+      g = f
+      f = e
+      e = (d + temp1) | 0
+      d = c
+      c = b
+      b = a
+      a = (temp1 + temp2) | 0
+    }
+
+    h[0] = (h[0] + a) | 0
+    h[1] = (h[1] + b) | 0
+    h[2] = (h[2] + c) | 0
+    h[3] = (h[3] + d) | 0
+    h[4] = (h[4] + e) | 0
+    h[5] = (h[5] + f) | 0
+    h[6] = (h[6] + g) | 0
+    h[7] = (h[7] + hh) | 0
+  }
+
+  return h.map((val) => (val >>> 0).toString(16).padStart(8, '0')).join('')
+}
+
+export function buildSyntheticAdmitCardChecksum(params: {
+  admitCardNumber: string
+  rollNumber: string
+  examId: string
+  centreCode: string
+  shiftNumber: number
+  storageKey: string
+}): string {
+  const syntheticPdfPayload = [
+    '%PDF-1.4',
+    '% ParikshaHub Synthetic Admit Card Preview Payload (Deterministic Demo)',
+    `% AdmitCard: ${params.admitCardNumber}`,
+    `% RollNumber: ${params.rollNumber}`,
+    `% Exam: ${params.examId}`,
+    `% Centre: ${params.centreCode} Shift ${params.shiftNumber}`,
+    `% StorageKey: ${params.storageKey}`,
+    '%%EOF',
+  ].join('\n')
+  return sha256Hex(syntheticPdfPayload)
+}
+
+export function allocateEligibleCentre(
+  candidate: SyntheticCandidate,
+  examCentres: SyntheticExamCentre[],
+  excludeCentreIds: string[] = [],
+): { centre: SyntheticExamCentre; shift: SyntheticExamCentreShift } | null {
+  const excluded = new Set(excludeCentreIds)
+  const eligible = examCentres.filter((centre) => {
+    if (excluded.has(centre.id)) return false
+    if (centre.allocatedCount >= centre.capacity) return false
+    if (candidate.requiresAccessibility && !centre.accessibilitySupported) return false
+    return centre.shifts.some((s) => s.allocatedCount < s.capacity)
+  })
+  if (eligible.length === 0) return null
+
+  let chosenCentre: SyntheticExamCentre | undefined
+  for (const pref of candidate.districtPreferences) {
+    chosenCentre = eligible.find((c) => c.district === pref)
+    if (chosenCentre) break
+  }
+  if (!chosenCentre) {
+    chosenCentre = eligible[0]
+  }
+  const freeShift = chosenCentre.shifts.find((s) => s.allocatedCount < s.capacity)
+  if (!freeShift) return null
+
+  return { centre: chosenCentre, shift: freeShift }
+}
+
+const IST_DATE_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+})
+
+const IST_TIME_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+
+export function formatExamDateIst(isoOrDate: string | undefined | null): string {
+  if (!isoOrDate) return '—'
+  const parsed = new Date(isoOrDate)
+  if (Number.isNaN(parsed.getTime())) return isoOrDate
+  const parts = IST_DATE_FORMATTER.formatToParts(parsed)
+  const day = parts.find((p) => p.type === 'day')?.value ?? ''
+  const month = parts.find((p) => p.type === 'month')?.value ?? ''
+  const year = parts.find((p) => p.type === 'year')?.value ?? ''
+  return `${day} ${month} ${year}`.trim()
+}
+
+export function formatDateTimeIst(isoOrDate: string | undefined | null): string {
+  if (!isoOrDate) return '—'
+  const parsed = new Date(isoOrDate)
+  if (Number.isNaN(parsed.getTime())) return isoOrDate
+  return `${formatExamDateIst(isoOrDate)}, ${IST_TIME_FORMATTER.format(parsed)} IST`
+}
 
 export const BASE_KEY_QUESTIONS: SyntheticAnswerKeyQuestion[] = [
   {
@@ -269,6 +433,21 @@ export function createInitialDemoState(): SyntheticDemoState {
         ],
       },
       {
+        id: 'cen-nas-std',
+        examId: 'exam-synth-2026-a',
+        code: 'NAS-STD1',
+        name: 'Nashik City High School (Non-Accessible)',
+        city: 'Nashik',
+        district: 'NASHIK',
+        accessibilitySupported: false,
+        capacity: 40,
+        allocatedCount: 5,
+        shifts: [
+          { shiftNumber: 1, label: 'Morning (09:00-11:00)', capacity: 20, allocatedCount: 3 },
+          { shiftNumber: 2, label: 'Afternoon (14:00-16:00)', capacity: 20, allocatedCount: 2 },
+        ],
+      },
+      {
         id: 'cen-pun-tech',
         examId: 'exam-synth-2026-b',
         code: 'PUN-T1',
@@ -342,7 +521,7 @@ export function createInitialDemoState(): SyntheticDemoState {
         phone: '9000000003',
         category: 'EWS',
         requiresAccessibility: true,
-        districtPreferences: ['MUMBAI', 'PUNE', 'NAGPUR'],
+        districtPreferences: ['NASHIK', 'MUMBAI', 'PUNE'],
         createdAt: '2026-12-01T09:22:00.000Z',
       },
       {
@@ -541,7 +720,14 @@ export function createInitialDemoState(): SyntheticDemoState {
         candidateId: 'cand-synth-01',
         rollNumber: 'MPSC-PUN-A1-0001',
         storageKey: 'admit-cards/exam-synth-2026-a/app-synth-01.pdf',
-        checksumSha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        checksumSha256: buildSyntheticAdmitCardChecksum({
+          admitCardNumber: 'AC-2026-MPSC-0001',
+          rollNumber: 'MPSC-PUN-A1-0001',
+          examId: 'exam-synth-2026-a',
+          centreCode: 'PUN-A1',
+          shiftNumber: 1,
+          storageKey: 'admit-cards/exam-synth-2026-a/app-synth-01.pdf',
+        }),
         qrVerificationPayload: 'SYNTHETIC-QR|AC-2026-MPSC-0001|MPSC-PUN-A1-0001|PUN-A1|S1',
         workerState: 'GENERATED_BY_WORKER_1',
         generatedAt: '2026-12-01T09:22:00.000Z',
@@ -555,7 +741,14 @@ export function createInitialDemoState(): SyntheticDemoState {
         candidateId: 'cand-synth-02',
         rollNumber: 'MPSC-PUN-B2-0002',
         storageKey: 'admit-cards/exam-synth-2026-a/app-synth-02.pdf',
-        checksumSha256: 'a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3',
+        checksumSha256: buildSyntheticAdmitCardChecksum({
+          admitCardNumber: 'AC-2026-MPSC-0002',
+          rollNumber: 'MPSC-PUN-B2-0002',
+          examId: 'exam-synth-2026-a',
+          centreCode: 'PUN-B2',
+          shiftNumber: 1,
+          storageKey: 'admit-cards/exam-synth-2026-a/app-synth-02.pdf',
+        }),
         qrVerificationPayload: 'SYNTHETIC-QR|AC-2026-MPSC-0002|MPSC-PUN-B2-0002|PUN-B2|S1',
         workerState: 'RECOVERED_BY_WORKER_2_XAUTOCLAIM',
         generatedAt: '2026-12-01T09:26:00.000Z',
@@ -569,7 +762,14 @@ export function createInitialDemoState(): SyntheticDemoState {
         candidateId: 'cand-synth-03',
         rollNumber: 'MPSC-MUM-A1-0003',
         storageKey: 'admit-cards/exam-synth-2026-a/app-synth-03.pdf',
-        checksumSha256: '4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a',
+        checksumSha256: buildSyntheticAdmitCardChecksum({
+          admitCardNumber: 'AC-2026-MPSC-0003',
+          rollNumber: 'MPSC-MUM-A1-0003',
+          examId: 'exam-synth-2026-a',
+          centreCode: 'MUM-A1',
+          shiftNumber: 2,
+          storageKey: 'admit-cards/exam-synth-2026-a/app-synth-03.pdf',
+        }),
         qrVerificationPayload: 'SYNTHETIC-QR|AC-2026-MPSC-0003|MPSC-MUM-A1-0003|MUM-A1|S2',
         workerState: 'RECOVERED_BY_WORKER_2_XAUTOCLAIM',
         generatedAt: '2026-12-01T09:30:00.000Z',
@@ -583,7 +783,14 @@ export function createInitialDemoState(): SyntheticDemoState {
         candidateId: 'cand-synth-01',
         rollNumber: 'TECH-PUN-T1-0001',
         storageKey: 'admit-cards/exam-synth-2026-b/app-synth-04.pdf',
-        checksumSha256: 'ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d',
+        checksumSha256: buildSyntheticAdmitCardChecksum({
+          admitCardNumber: 'AC-2026-TECH-0001',
+          rollNumber: 'TECH-PUN-T1-0001',
+          examId: 'exam-synth-2026-b',
+          centreCode: 'PUN-T1',
+          shiftNumber: 1,
+          storageKey: 'admit-cards/exam-synth-2026-b/app-synth-04.pdf',
+        }),
         qrVerificationPayload: 'SYNTHETIC-QR|AC-2026-TECH-0001|TECH-PUN-T1-0001|PUN-T1|S1',
         workerState: 'GENERATED_BY_WORKER_1',
         generatedAt: '2026-12-03T11:13:00.000Z',

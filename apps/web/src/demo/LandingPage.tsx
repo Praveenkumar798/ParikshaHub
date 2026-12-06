@@ -10,7 +10,7 @@ import {
   SlidersIcon,
   UserIcon,
 } from './Icons'
-import { DEPLOYMENT_BOUNDARY_ROWS } from './fixtures'
+import { DEPLOYMENT_BOUNDARY_ROWS, formatExamDateIst } from './fixtures'
 import type { SyntheticDemoState } from './types'
 
 export interface LandingPageProps {
@@ -194,21 +194,23 @@ export function LandingPage({
                 <p className="ph-muted-sm">{exam.department}</p>
                 <dl className="ph-kv-mini">
                   <div>
-                    <dt>Exam Date</dt>
-                    <dd>{exam.scheduledDate}</dd>
+                    <dt>Exam Date (IST)</dt>
+                    <dd>{formatExamDateIst(exam.scheduledDate)}</dd>
                   </div>
                   <div>
-                    <dt>Deadline</dt>
-                    <dd>{exam.applicationDeadline}</dd>
+                    <dt>Deadline (IST)</dt>
+                    <dd>{formatExamDateIst(exam.applicationDeadline)}</dd>
                   </div>
                   <div>
                     <dt>Exam Fee</dt>
                     <dd>{formatInr(exam.feeInPaise)}</dd>
                   </div>
                   <div>
-                    <dt>Shifts / Centres</dt>
+                    <dt>Shift Times &amp; Centres</dt>
                     <dd>
-                      {exam.shiftCount} shifts · {examCentres.length} centres ({examApps.length} apps)
+                      {examCentres[0]?.shifts.map((s) => s.label).join(' · ') ||
+                        `${exam.shiftCount} shifts`}{' '}
+                      · {examCentres.length} centres ({examApps.length} apps)
                     </dd>
                   </div>
                 </dl>

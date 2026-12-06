@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { allocateEligibleCentre } from './fixtures'
 import { CheckCircleIcon, PlayIcon, RefreshIcon, ShieldIcon } from './Icons'
 import type { SyntheticDemoState } from './types'
 
@@ -22,8 +23,16 @@ function nextScenId(prefix: string): string {
   return `${prefix}-${scenSeq}`
 }
 
+const IST_HMS_FORMATTER = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
 function nowTimeLabel(): string {
-  return new Date().toISOString().slice(11, 19)
+  return `${IST_HMS_FORMATTER.format(new Date())} IST`
 }
 
 export function ScenarioStudio({
@@ -157,28 +166,53 @@ export function ScenarioStudio({
   }
 
   // Scenario 4: PwBD Accessibility Routing vs District Preference
-  const scenario4Candidate = state.candidates.find((c) => c.id === 'cand-synth-02')
-  const scenario4Alloc = state.allocations.find((a) => a.candidateId === 'cand-synth-02')
+  const scenario4Candidate =
+    state.candidates.find((c) => c.id === 'cand-synth-03' && c.requiresAccessibility) ??
+    state.candidates.find((c) => c.requiresAccessibility)
+  const scenario4Alloc = scenario4Candidate
+    ? state.allocations.find((a) => a.candidateId === scenario4Candidate.id)
+    : undefined
   const scenario4Centre = state.centres.find((c) => c.id === scenario4Alloc?.centreId)
 
   function runScenario4SwitchAllocation() {
     if (!scenario4Candidate || !scenario4Alloc) return
-    const currentlyMumbai = scenario4Alloc.centreId === 'centre-synth-02'
-    const nextCentreId = currentlyMumbai ? 'centre-synth-01' : 'centre-synth-02'
-    const nextCentre = state.centres.find((c) => c.id === nextCentreId)
+    const examCentres = state.centres.filter((c) => c.examId === scenario4Alloc.examId)
+    const fallback = allocateEligibleCentre(
+      scenario4Candidate,
+      examCentres,
+      scenario4Centre ? [scenario4Centre.id] : [],
+    )
+    if (!fallback) {
+      pushLog(
+        'Scenario 4',
+        'No Additional Accessible Fallback',
+        `Kept PwBD candidate ${scenario4Candidate.fullName} at ${scenario4Centre?.name ?? 'current accessible centre'} (non-accessible centres strictly excluded).`,
+      )
+      onShowToast('No other accessible centre free; current accessible seat retained.', 'info')
+      return
+    }
 
     onUpdateState((prev) => ({
       ...prev,
       allocations: prev.allocations.map((a) =>
-        a.id === scenario4Alloc.id ? { ...a, centreId: nextCentreId } : a,
+        a.id === scenario4Alloc.id
+          ? {
+              ...a,
+              centreId: fallback.centre.id,
+              shiftNumber: fallback.shift.shiftNumber,
+            }
+          : a,
       ),
     }))
     pushLog(
       'Scenario 4',
-      'Constraint Routing Check',
-      `PwBD candidate ${scenario4Candidate.fullName} routed to accessible centre ${nextCentre?.name ?? nextCentreId} (never downgraded to non-accessible NAG-STD-01).`,
+      'PwBD Constraint Routing Verified',
+      `Skipped non-accessible 1st-choice NASHIK (NAS-STD1); allocated accessible fallback ${fallback.centre.name} (${fallback.centre.district}, Accessible: YES).`,
     )
-    onShowToast('Scenario 4 simulated: PwBD accessibility hard constraint upheld.', 'success')
+    onShowToast(
+      `Scenario 4: allocated accessible centre ${fallback.centre.code} (${fallback.centre.district}).`,
+      'success',
+    )
   }
 
   // Scenario 7: Worker Crash Mid-Job + XAUTOCLAIM Recovery + Zero Orphan PDFs
@@ -342,8 +376,10 @@ export function ScenarioStudio({
           </div>
           <h3>PwBD Accessibility Routing Over District Preference</h3>
           <p className="ph-muted-sm">
-            Candidate {scenario4Candidate?.fullName ?? 'Rohan Deshpande'} prefers NAGPUR first, but
-            requires ground-floor wheelchair access unavailable at `NAG-STD-01`.
+            Candidate {scenario4Candidate?.fullName ?? 'Synthetic Applicant #03'} prefers{' '}
+            {scenario4Candidate?.districtPreferences[0] ?? 'NASHIK'} first, where Nashik City
+            High School (`NAS-STD1`) has open seats but lacks ground-floor access. Routing skips
+            non-accessible centres and allocates an accessible fallback centre.
           </p>
           <div className="ph-invariant-box">
             <ShieldIcon size={15} />
@@ -353,9 +389,9 @@ export function ScenarioStudio({
             </span>
           </div>
           <p className="ph-state-box">
-            Allocated: <strong>{scenario4Centre?.name ?? '—'}</strong> (
+            Allocated Fallback Centre: <strong>{scenario4Centre?.name ?? '—'}</strong> (
             {scenario4Centre?.district ?? '—'}) · Accessible:{' '}
-            {scenario4Centre?.accessibilitySupported ? 'YES' : 'NO'}
+            <strong>{scenario4Centre?.accessibilitySupported ? 'YES' : 'NO'}</strong>
           </p>
           <div className="ph-row-actions">
             <button

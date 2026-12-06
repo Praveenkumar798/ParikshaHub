@@ -16,7 +16,11 @@ import {
 } from './Icons'
 import { ConfirmModal } from './ConfirmModal'
 import { HorizontalBarChart, ScoreComparisonChart } from './Charts'
-import { DEPLOYMENT_BOUNDARY_ROWS } from './fixtures'
+import {
+  DEPLOYMENT_BOUNDARY_ROWS,
+  allocateEligibleCentre,
+  buildSyntheticAdmitCardChecksum,
+} from './fixtures'
 import type {
   DistrictCode,
   SyntheticDemoState,
@@ -265,21 +269,11 @@ export function AdminDashboard({
         const exam = prev.exams.find((e) => e.id === app.examId)
         if (!candidate || !exam) continue
 
-        const eligible = nextCentres.filter((c) => {
-          if (c.examId !== exam.id) return false
-          if (c.allocatedCount >= c.capacity) return false
-          if (candidate.requiresAccessibility && !c.accessibilitySupported) return false
-          return true
-        })
-
-        const chosen =
-          eligible.find((c) => c.district === candidate.districtPreferences[0]) ??
-          eligible.find((c) => c.district === candidate.districtPreferences[1]) ??
-          eligible[0]
-        if (!chosen) continue
-
-        const freeShift = chosen.shifts.find((s) => s.allocatedCount < s.capacity)
-        if (!freeShift) continue
+        const eligible = nextCentres.filter((c) => c.examId === exam.id)
+        const choice = allocateEligibleCentre(candidate, eligible)
+        if (!choice) continue
+        const chosen = choice.centre
+        const freeShift = choice.shift
 
         const allocId = nextAdminId('alloc-batch')
         const admitId = nextAdminId('admit-batch')
@@ -323,7 +317,14 @@ export function AdminDashboard({
           candidateId: candidate.id,
           rollNumber: roll,
           storageKey: `s3://admit-cards/${exam.id}/${roll}.pdf`,
-          checksumSha256: `${roll.toLowerCase().replace(/[^a-z0-9]/g, '')}8f9c2a1b44d9e8a7123456789abcdef0123456789abcdef0123456`.slice(0, 64),
+          checksumSha256: buildSyntheticAdmitCardChecksum({
+            admitCardNumber: admitNo,
+            rollNumber: roll,
+            examId: exam.id,
+            centreCode: chosen.code,
+            shiftNumber: freeShift.shiftNumber,
+            storageKey: `s3://admit-cards/${exam.id}/${roll}.pdf`,
+          }),
           qrVerificationPayload: `PARIKSHAHUB-SYNTHETIC-QR|${admitNo}|${roll}|${chosen.code}|S${freeShift.shiftNumber}`,
           workerState: 'GENERATED_BY_WORKER_1',
           generatedAt: now,

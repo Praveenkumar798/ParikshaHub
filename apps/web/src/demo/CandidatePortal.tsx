@@ -17,7 +17,14 @@ import {
 import { ConfirmModal } from './ConfirmModal'
 import { HorizontalBarChart } from './Charts'
 import { QrPreview } from './QrPreview'
-import { BASE_KEY_QUESTIONS, scoreBreakdown } from './fixtures'
+import {
+  BASE_KEY_QUESTIONS,
+  allocateEligibleCentre,
+  buildSyntheticAdmitCardChecksum,
+  formatDateTimeIst,
+  formatExamDateIst,
+  scoreBreakdown,
+} from './fixtures'
 import type {
   CategoryCode,
   DistrictCode,
@@ -60,18 +67,6 @@ function nowIso(): string {
 
 function formatInr(paise: number): string {
   return `₹${(paise / 100).toFixed(0)}`
-}
-
-function makeFakeSha256(seed: string): string {
-  let h1 = 0x811c9dc5
-  let h2 = 0x9e3779b9
-  for (let i = 0; i < seed.length; i += 1) {
-    const ch = seed.charCodeAt(i)
-    h1 = Math.imul(h1 ^ ch, 16777619)
-    h2 = Math.imul(h2 ^ (ch + i), 2246822519)
-  }
-  const chunk = `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`
-  return `${chunk}${chunk}${chunk}${chunk}`.slice(0, 64)
 }
 
 export function CandidatePortal({
@@ -412,20 +407,10 @@ export function CandidatePortal({
       return
     }
 
-    // Respect capacity & PwBD accessibility preference first, then district preference
+    // Enforce capacity & PwBD accessibility hard constraint, then district preference
     const examCentres = state.centres.filter((c) => c.examId === exam.id)
-    const eligibleCentres = examCentres.filter((c) => {
-      if (c.allocatedCount >= c.capacity) return false
-      if (candidate.requiresAccessibility && !c.accessibilitySupported) return false
-      return true
-    })
-
-    const preferredCentre =
-      eligibleCentres.find((c) => c.district === candidate.districtPreferences[0]) ??
-      eligibleCentres.find((c) => c.district === candidate.districtPreferences[1]) ??
-      eligibleCentres[0]
-
-    if (!preferredCentre) {
+    const allocationChoice = allocateEligibleCentre(candidate, examCentres)
+    if (!allocationChoice) {
       onShowToast(
         candidate.requiresAccessibility
           ? 'No accessible centre with free seats left for this exam — adjust centre capacity in Admin.'
@@ -434,13 +419,8 @@ export function CandidatePortal({
       )
       return
     }
-
-    const freeShift =
-      preferredCentre.shifts.find((s) => s.allocatedCount < s.capacity) ?? preferredCentre.shifts[0]
-    if (!freeShift || freeShift.allocatedCount >= freeShift.capacity) {
-      onShowToast('No shift capacity left in eligible centres.', 'warn')
-      return
-    }
+    const preferredCentre = allocationChoice.centre
+    const freeShift = allocationChoice.shift
 
     const allocId = nextDemoId('alloc-demo')
     const admitId = nextDemoId('admit-demo')
@@ -491,7 +471,14 @@ export function CandidatePortal({
           candidateId: candidate.id,
           rollNumber,
           storageKey,
-          checksumSha256: makeFakeSha256(`${admitId}:${rollNumber}:${now}`),
+          checksumSha256: buildSyntheticAdmitCardChecksum({
+            admitCardNumber: admitNumber,
+            rollNumber,
+            examId: exam.id,
+            centreCode: preferredCentre.code,
+            shiftNumber: freeShift.shiftNumber,
+            storageKey,
+          }),
           qrVerificationPayload: payload,
           workerState: 'GENERATED_BY_WORKER_1',
           generatedAt: now,
@@ -1040,8 +1027,10 @@ export function CandidatePortal({
                       </div>
                       <h3>{exam.title}</h3>
                       <p className="ph-muted-sm">
-                        {exam.department} · Scheduled: <strong>{exam.scheduledDate}</strong> ·
-                        Deadline: {exam.applicationDeadline} · Fee: {formatInr(exam.feeInPaise)}
+                        {exam.department} · Exam Date:{' '}
+                        <strong>{formatExamDateIst(exam.scheduledDate)}</strong> (IST) · Deadline:{' '}
+                        {formatExamDateIst(exam.applicationDeadline)} · Fee:{' '}
+                        {formatInr(exam.feeInPaise)}
                       </p>
                       <p className="ph-eligibility-text">
                         <strong>Eligibility:</strong> {exam.eligibility}
@@ -1179,7 +1168,7 @@ export function CandidatePortal({
                         </div>
                         <h3>{exam?.title ?? 'Examination'}</h3>
                         <p className="ph-muted-xs">
-                          Submitted: {app.submittedAt.slice(0, 10)} · Fee:{' '}
+                          Submitted: {formatDateTimeIst(app.submittedAt)} · Fee:{' '}
                           {exam ? formatInr(exam.feeInPaise) : '—'} · Trace: {app.traceId}
                         </p>
                       </div>
@@ -1419,15 +1408,23 @@ export function CandidatePortal({
                       </dd>
                     </div>
                     <div>
-                      <dt>Shift & Seat Number</dt>
+                      <dt>Exam Date (IST)</dt>
+                      <dd>{formatExamDateIst(exam?.scheduledDate)}</dd>
+                    </div>
+                    <div>
+                      <dt>Shift &amp; Shift Time</dt>
                       <dd>
-                        {shift?.label ?? `Shift ${alloc.shiftNumber}`} · Seat #{alloc.seatNumber}
+                        Shift {alloc.shiftNumber} ·{' '}
+                        {shift?.label ?? `Shift ${alloc.shiftNumber}`} (IST)
                       </dd>
                     </div>
                     <div>
-                      <dt>Exam Date & Accessibility</dt>
+                      <dt>Seat Number</dt>
+                      <dd>Seat #{alloc.seatNumber}</dd>
+                    </div>
+                    <div>
+                      <dt>Accessibility Support</dt>
                       <dd>
-                        {exam?.scheduledDate} ·{' '}
                         {centre?.accessibilitySupported
                           ? 'PwBD Wheelchair Accessible'
                           : 'Standard Block'}
@@ -1455,8 +1452,11 @@ export function CandidatePortal({
                       <code>{admitCard.storageKey}</code>
                     </div>
                     <div>
-                      <strong>SHA-256 Preview:</strong>{' '}
+                      <strong>Deterministic Demo Placeholder Checksum (Synthetic PDF Preview):</strong>{' '}
                       <code className="ph-mono-break">{admitCard.checksumSha256}</code>
+                      <div className="ph-muted-xs">
+                        Computed over synthetic PDF preview payload (not an uploaded MinIO binary)
+                      </div>
                     </div>
                     <div>
                       <strong>Worker Trace:</strong>{' '}
@@ -1757,7 +1757,7 @@ export function CandidatePortal({
                   {!n.read ? <span className="ph-badge ph-badge-warn">Unread</span> : null}
                 </div>
                 <p className="ph-muted-sm">{n.message}</p>
-                <span className="ph-muted-xs">{n.createdAt}</span>
+                <span className="ph-muted-xs">{formatDateTimeIst(n.createdAt)}</span>
               </div>
               {!n.read ? (
                 <button
