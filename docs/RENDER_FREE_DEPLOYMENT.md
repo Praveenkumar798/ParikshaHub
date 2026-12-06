@@ -65,9 +65,13 @@ A Blueprint file ([render.yaml](../render.yaml)) and SPA fallback ([apps/web/pub
 
 To demonstrate real PostgreSQL persistence, Redis Streams, MinIO PDFs, and worker crash recovery locally:
 
-```bash
-# 1. Configure local environment from template
-cp .env.example .env
+```powershell
+# 1. Configure local environment from template without overwriting an existing .env
+if (-not (Test-Path .env)) {
+    Copy-Item .env.example .env
+} else {
+    Write-Host ".env already exists; keeping it unchanged."
+}
 
 # 2. Start full stack (PostgreSQL, Redis, MinIO, db-init, 3 services, 2 simulators, 5 outbox/result pollers, 4 workers, web UI)
 docker compose up -d --build
