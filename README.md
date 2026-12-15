@@ -1,5 +1,23 @@
 # ParikshaHub — State Recruitment Examination Platform
 
+<div align="center">
+
+**Event-driven exam lifecycle**
+
+[![Developer portfolio](https://img.shields.io/badge/Developer-Praveen%20Kumar-2563EB?style=for-the-badge&logo=github)](https://github.com/Praveenkumar798)
+[![Demo](https://img.shields.io/badge/Hosted-Demo-0891B2?style=for-the-badge)](https://parikshahub-8pc7.onrender.com/)
+
+Hosted link is documented for this project; current availability has not been verified.
+
+</div>
+
+## Architecture at a glance
+
+```text
+React UI → Application / Examination / Evaluation APIs → PostgreSQL outbox → Redis Streams → Workers → MinIO / scoring
+```
+
+
 ParikshaHub is an event-driven, decoupled recruitment examination platform covering the full exam lifecycle: candidate registration, exam applications, idempotent payment processing & reconciliation, deterministic seat allocation across districts/shifts/accessibility centres, PDF admit-card generation to S3-compatible storage (MinIO), simulated OMR answer-sheet scanning, and multi-version answer-key evaluation with negative marking, dropped questions, shift normalisation, and gated result publication.
 
 ## Architecture
@@ -127,3 +145,11 @@ Per-workspace regression test suites (run sequentially):
 ### Simulators (`4101`, `4102`)
 - **Payment Gateway (`4101`)**: `GET /health`, `POST /api/payments/process` (supports `SUCCESS`, `FAIL`, `TIMEOUT`), `GET /api/payments/:paymentId/status`
 - **Scanning Hub (`4102`)**: `GET /health`, `POST /api/scans` (stores PDF/image in MinIO + `AnswerSheetUploaded` outbox event; supports `simulatedOutcome: "FAIL"`)
+
+
+## Review checklist
+
+- Use synthetic demo data and environment variables for credentials.
+- Run the documented setup and tests before deploying changes.
+- Review dependency vulnerabilities and access controls before public deployment.
+- Capture screenshots from a running instance for future documentation.
