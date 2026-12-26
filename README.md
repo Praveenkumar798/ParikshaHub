@@ -153,3 +153,20 @@ Per-workspace regression test suites (run sequentially):
 - Run the documented setup and tests before deploying changes.
 - Review dependency vulnerabilities and access controls before public deployment.
 - Capture screenshots from a running instance for future documentation.
+
+## Event-driven system diagram
+
+```mermaid
+flowchart LR
+ UI[React console] --> API[Application API]
+ API --> DB[(PostgreSQL outbox)]
+ DB --> RS[Redis Streams]
+ RS --> PW[Payment worker]
+ RS --> AW[Allocation worker]
+ RS --> CW[Admit card worker]
+ CW --> S3[(MinIO)]
+ RS --> SW[Scoring worker]
+ SW --> EV[Evaluation service]
+```
+
+Conceptual architecture; see the component table for service boundaries and setup.
